@@ -1,0 +1,9 @@
+{
+  "name": "IRL Scout — 1,000-City Local-First Event Radar",
+  "short_name": "IRL Scout",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#0B0E16",
+  "theme_color": "#0B0E16",
+  "description": "Fast-to-signal, privacy-first event discovery across 1,000 cities."
+}
