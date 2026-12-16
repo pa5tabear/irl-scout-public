@@ -6,16 +6,18 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self' data:;" />
   <meta name="theme-color" content="#FFFFFF" />
   <link rel="manifest" href="./manifest.webmanifest" />
-  <title>IRL Scout — Hardened Public Feed</title>
+  <title>IRL Scout — Your Week, Sorted</title>
   <style>
     :root {
       --bg: #FFFFFF;
       --paper: #F8F7F4;
       --ink: #111111;
       --ink-2: #3F3F46;
-      --muted: #71717A;
+      --muted: #52525B;
       --line: #ECEAE4;
       --coral: #E85D2A;
+      --teal: #0F766E;
+      --dark: #121214;
     }
     * { box-sizing: border-box; margin: 0; padding: 0; -webkit-font-smoothing: antialiased; }
     body {
@@ -25,6 +27,7 @@
       min-height: 100dvh;
       display: flex;
       justify-content: center;
+      font-size: 14px;
     }
     .phone {
       width: 100%;
@@ -45,22 +48,69 @@
         box-shadow: 0 32px 80px rgba(18, 18, 18, 0.16), 0 0 0 1px rgba(18, 18, 18, 0.06);
       }
     }
-    .top { padding: 18px 20px 12px; display: flex; align-items: center; gap: 10px; background: var(--bg); }
+    .top { padding: 18px 20px 10px; display: flex; align-items: center; gap: 10px; background: var(--bg); }
     .city-pill {
       flex: 1; background: var(--paper); border: 1px solid var(--line); border-radius: 999px;
       padding: 10px 16px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+      min-height: 44px;
     }
     .city-select {
-      appearance: none; border: none; background: transparent; font-size: 15px; font-weight: 700;
+      appearance: none; border: none; background: transparent; font-size: 16px; font-weight: 700;
       letter-spacing: -0.02em; color: var(--ink); cursor: pointer; outline: none; width: 100%;
     }
-    .date-tag { font-size: 11.5px; font-weight: 600; color: var(--muted); white-space: nowrap; }
-    .scroll { flex: 1; overflow-y: auto; padding: 8px 20px 104px; scrollbar-width: none; }
+    .time-tabs {
+      display: flex; gap: 6px; overflow-x: auto; padding: 2px 20px 12px;
+      border-bottom: 1px solid var(--line); scrollbar-width: none;
+    }
+    .time-tabs::-webkit-scrollbar { display: none; }
+    .time-tab {
+      background: transparent; border: none; padding: 10px 14px; border-radius: 999px;
+      font-size: 14px; font-weight: 600; color: var(--muted); white-space: nowrap; cursor: pointer;
+      min-height: 44px;
+    }
+    .time-tab.active { background: var(--ink); color: #FFFFFF; }
+
+    .scroll { flex: 1; overflow-y: auto; padding: 14px 20px 108px; scrollbar-width: none; }
     .scroll::-webkit-scrollbar { display: none; }
-    .feed-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 12px; }
+
+    /* Single calm DICE-inspired callout card */
+    .callout {
+      background: var(--dark); color: #FFFFFF; border-radius: 22px; padding: 16px 18px;
+      margin-bottom: 18px; position: relative;
+    }
+    .callout.hidden { display: none; }
+    .callout-top { display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; margin-bottom: 4px; }
+    .callout-h { font-size: 16px; font-weight: 700; letter-spacing: -0.02em; }
+    .callout-p { font-size: 14px; color: rgba(255,255,255,0.75); line-height: 1.4; margin-bottom: 12px; }
+    .callout-btns { display: flex; gap: 8px; flex-wrap: wrap; }
+    .btn-pill-light {
+      background: #FFFFFF; color: var(--ink); border: none; border-radius: 999px;
+      padding: 10px 14px; font-size: 12px; font-weight: 700; cursor: pointer; min-height: 44px;
+    }
+    .btn-pill-dim {
+      background: rgba(255,255,255,0.16); color: #FFFFFF; border: none; border-radius: 999px;
+      padding: 10px 14px; font-size: 12px; font-weight: 600; cursor: pointer; min-height: 44px;
+    }
+    .x-close {
+      background: transparent; border: none; color: rgba(255,255,255,0.65); font-size: 16px;
+      cursor: pointer; min-width: 44px; min-height: 44px; margin: -10px -10px 0 0;
+    }
+
+    .active-tuning {
+      display: none; align-items: center; justify-content: space-between; gap: 8px;
+      background: #ECFDF5; color: #065F46; border-radius: 14px; padding: 10px 14px;
+      margin-bottom: 14px; font-size: 12px; font-weight: 600;
+    }
+    .active-tuning.show { display: flex; }
+    .clear-btn {
+      background: transparent; border: none; color: #065F46; font-size: 12px; font-weight: 700;
+      cursor: pointer; text-decoration: underline; min-height: 44px; padding: 0 6px;
+    }
+
+    .feed-head { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 6px; }
     .feed-head h1 { font-size: 22px; font-weight: 800; letter-spacing: -0.03em; }
     .feed-count { font-size: 12px; color: var(--muted); font-weight: 600; }
-    .freshness { font-size: 11.5px; color: var(--muted); margin-bottom: 12px; }
+    .freshness { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
 
     .event-row {
       display: flex; gap: 14px; padding: 14px 0; border-bottom: 1px solid var(--line);
@@ -68,57 +118,71 @@
     }
     .event-row:last-child { border-bottom: none; }
     .poster-tile {
-      width: 66px; min-height: 74px; border-radius: 16px; padding: 9px 8px;
-      background: #F4F2EC; color: #18181B; display: flex; flex-direction: column;
+      width: 64px; min-height: 72px; border-radius: 16px; padding: 8px;
+      background: #F4F2EC; color: var(--ink); display: flex; flex-direction: column;
       justify-content: center; align-items: center; flex-shrink: 0; text-align: center;
     }
-    .poster-dow { font-size: 10px; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; color: var(--coral); }
-    .poster-day { font-size: 21px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.1; }
+    .poster-dow { font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--coral); }
+    .poster-day { font-size: 22px; font-weight: 800; letter-spacing: -0.03em; line-height: 1.05; }
     .ev-body { flex: 1; min-width: 0; }
     .ev-title { font-size: 16px; font-weight: 700; letter-spacing: -0.015em; line-height: 1.28; margin-bottom: 4px; color: var(--ink); }
-    .ev-venue { font-size: 13px; color: var(--ink-2); margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .ev-venue { font-size: 14px; color: var(--ink-2); margin-bottom: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
     .ev-facts { font-size: 12px; color: var(--muted); display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
     .ev-strong { color: var(--ink); font-weight: 700; }
+    .ev-fit { color: var(--teal); font-weight: 700; }
 
     .heart-btn {
       width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line);
-      background: var(--bg); color: var(--muted); font-size: 17px; cursor: pointer;
+      background: var(--bg); color: var(--muted); font-size: 16px; cursor: pointer;
       display: flex; align-items: center; justify-content: center; flex-shrink: 0;
     }
-    .heart-btn.saved { background: #111111; border-color: #111111; color: #FFFFFF; }
+    .heart-btn.saved { background: var(--ink); border-color: var(--ink); color: #FFFFFF; }
 
-    .dock-wrap { position: fixed; bottom: 18px; left: 20px; right: 20px; display: flex; justify-content: center; pointer-events: none; z-index: 5; }
+    .dock-wrap { position: fixed; bottom: 18px; left: 20px; right: 20px; display: flex; justify-content: center; gap: 10px; pointer-events: none; z-index: 5; }
     @media (min-width: 520px) { .dock-wrap { position: absolute; } }
     .glass-dock {
-      pointer-events: auto; width: 100%; max-width: 360px; background: rgba(18, 18, 20, 0.92);
+      pointer-events: auto; flex: 1; max-width: 300px; background: rgba(18, 18, 20, 0.92);
       backdrop-filter: blur(18px); border-radius: 999px; padding: 5px; display: grid;
       grid-template-columns: repeat(2, 1fr); box-shadow: 0 12px 32px rgba(0, 0, 0, 0.22);
     }
     .dock-tab {
-      background: transparent; border: none; color: rgba(255, 255, 255, 0.72);
-      font-size: 13px; font-weight: 600; padding: 11px 8px; border-radius: 999px; cursor: pointer;
+      background: transparent; border: none; color: rgba(255, 255, 255, 0.78);
+      font-size: 14px; font-weight: 600; padding: 10px 8px; border-radius: 999px; cursor: pointer;
+      min-height: 44px;
     }
     .dock-tab.active { background: rgba(255, 255, 255, 0.16); color: #FFFFFF; }
+    .mic-fab {
+      pointer-events: auto; width: 54px; height: 54px; border-radius: 50%; border: none;
+      background: var(--coral); color: #FFFFFF; font-size: 12px; font-weight: 800; cursor: pointer;
+      box-shadow: 0 10px 26px rgba(232, 93, 42, 0.4); flex-shrink: 0;
+    }
 
     .backdrop {
-      position: fixed; inset: 0; background: rgba(18, 18, 18, 0.42); opacity: 0;
+      position: fixed; inset: 0; background: rgba(18, 18, 18, 0.45); opacity: 0;
       pointer-events: none; transition: opacity 0.2s ease; display: flex; align-items: flex-end; z-index: 10;
     }
     @media (min-width: 520px) { .backdrop { position: absolute; } }
     .backdrop.open { opacity: 1; pointer-events: auto; }
-    .sheet { width: 100%; background: #FFFFFF; border-radius: 28px 28px 0 0; padding: 14px 22px 28px; max-height: 82%; overflow-y: auto; }
+    .sheet { width: 100%; background: #FFFFFF; border-radius: 28px 28px 0 0; padding: 14px 22px 28px; max-height: 84%; overflow-y: auto; }
+    .sheet.dark { background: var(--dark); color: #FFFFFF; }
     .handle { width: 36px; height: 4px; border-radius: 99px; background: #D4D4D8; margin: 0 auto 16px; }
     .field { margin-bottom: 12px; }
     .field label { display: block; font-size: 12px; font-weight: 700; color: var(--muted); margin-bottom: 5px; }
-    .field input { width: 100%; border: 1px solid var(--line); background: var(--paper); border-radius: 12px; padding: 10px 12px; font-size: 14px; outline: none; }
+    .field input { width: 100%; border: 1px solid var(--line); background: var(--paper); border-radius: 12px; padding: 11px 12px; font-size: 14px; outline: none; min-height: 44px; }
     .qa-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
     .qa-btn {
       background: var(--paper); border: 1px solid var(--line); border-radius: 14px; padding: 12px 10px;
-      font-size: 13px; font-weight: 700; color: var(--ink); cursor: pointer; text-align: center; text-decoration: none;
+      font-size: 14px; font-weight: 700; color: var(--ink); cursor: pointer; text-align: center;
+      text-decoration: none; min-height: 44px; display: flex; align-items: center; justify-content: center;
     }
-    .qa-btn.dark { background: #111111; color: #FFFFFF; border-color: #111111; }
+    .qa-btn.dark { background: var(--ink); color: #FFFFFF; border-color: var(--ink); }
+    .duel-btn {
+      width: 100%; text-align: left; background: rgba(255,255,255,0.08); color: #FFFFFF;
+      border: 1px solid rgba(255,255,255,0.16); border-radius: 16px; padding: 14px 16px;
+      margin-bottom: 10px; cursor: pointer; font-size: 14px; font-weight: 600; min-height: 44px;
+    }
     .toast {
-      position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: #111111;
+      position: fixed; top: 16px; left: 50%; transform: translateX(-50%); background: var(--ink);
       color: #FFFFFF; font-size: 12px; font-weight: 600; padding: 8px 16px; border-radius: 999px;
       opacity: 0; pointer-events: none; transition: opacity 0.2s ease; z-index: 30;
     }
@@ -131,46 +195,69 @@
     <div id="toast" class="toast"></div>
     <header class="top">
       <div class="city-pill">
-        <select id="citySelect" class="city-select">
-          <option value="ann_arbor">Ann Arbor &amp; Detroit</option>
-          <option value="portland">Portland, OR</option>
-          <option value="chicago">Chicago, IL</option>
-          <option value="cdmx">Mexico City</option>
-          <option value="nyc">New York, NY</option>
-        </select>
-        <span class="date-tag">Upcoming</span>
+        <select id="citySelect" class="city-select" aria-label="Select city"></select>
       </div>
     </header>
+    <div class="time-tabs" id="timeTabs">
+      <button class="time-tab active" data-window="all">All</button>
+      <button class="time-tab" data-window="tonight">Tonight</button>
+      <button class="time-tab" data-window="weekend">Weekend</button>
+      <button class="time-tab" data-window="later">Later</button>
+    </div>
     <main class="scroll">
+      <div id="callout" class="callout">
+        <div class="callout-top">
+          <div class="callout-h">Your week, already sorted</div>
+          <button id="dismissCallout" class="x-close" aria-label="Dismiss">×</button>
+        </div>
+        <div class="callout-p">Drop a calendar file (100% in this browser) to filter busy nights, or tune your vibe in 15 seconds.</div>
+        <div class="callout-btns">
+          <button id="btnAutopilot" class="btn-pill-light">Calendar Autopilot</button>
+          <button id="btnTune" class="btn-pill-dim">15s Voice / Duels</button>
+        </div>
+      </div>
+
+      <div id="activeTuning" class="active-tuning">
+        <span id="tuningSummary"></span>
+        <button id="clearTuning" class="clear-btn">Reset</button>
+      </div>
+
       <div class="feed-head">
-        <h1 id="feedTitle">Ann Arbor &amp; Detroit</h1>
+        <h1 id="feedTitle">Loading...</h1>
         <span class="feed-count" id="feedCount"></span>
       </div>
       <div class="freshness" id="freshnessNote"></div>
       <div id="feed"></div>
     </main>
+
     <div class="dock-wrap">
       <div class="glass-dock">
         <button id="tabExplore" class="dock-tab active">Explore</button>
         <button id="tabSaved" class="dock-tab">Saved (0)</button>
       </div>
+      <button id="fabTune" class="mic-fab" aria-label="Tune by voice or duels">TUNE</button>
     </div>
+
     <div id="backdrop" class="backdrop">
       <div class="sheet" id="sheetContent"></div>
     </div>
   </div>
 
   <script>
-    const CITY_NAMES = { ann_arbor: "Ann Arbor & Detroit", portland: "Portland", chicago: "Chicago", cdmx: "Mexico City", nyc: "New York" };
     const DAYS = ["Sun","Mon","Tue","Wed","Thu","Fri","Sat"];
     const MONTHS = ["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"];
     let dbData = null;
 
     const state = {
       city: localStorage.getItem("irlscout_city") || "chicago",
+      window: "all",
       saved: JSON.parse(localStorage.getItem("irlscout_saved_v2") || "[]"),
       home: sessionStorage.getItem("irlscout_home") || "",
-      work: sessionStorage.getItem("irlscout_work") || ""
+      work: sessionStorage.getItem("irlscout_work") || "",
+      keywords: [],
+      freeOnly: false,
+      busyDates: new Set(),
+      busySlots: []
     };
 
     const $ = id => document.getElementById(id);
@@ -186,7 +273,7 @@
       const t = $("toast");
       t.textContent = msg;
       t.classList.add("show");
-      setTimeout(() => t.classList.remove("show"), 1900);
+      setTimeout(() => t.classList.remove("show"), 2000);
     }
     function parseDate(iso) {
       const y = Number(iso.slice(0, 4)), m = Number(iso.slice(5, 7)) - 1, d = Number(iso.slice(8, 10));
@@ -197,10 +284,11 @@
         const [hh, mm] = t.split(":").map(Number);
         timeStr = `${hh % 12 || 12}:${String(mm).padStart(2, "0")} ${hh >= 12 ? "PM" : "AM"}`;
       }
-      return { dow: DAYS[dt.getDay()], mon: MONTHS[m], day: d, timeStr };
+      return { dt, dow: DAYS[dt.getDay()], mon: MONTHS[m], day: d, timeStr, isoDate: iso.slice(0, 10) };
     }
     function mapsUrl(origin, ev) {
-      const dest = encodeURIComponent(ev.address || `${ev.venue} ${CITY_NAMES[state.city] || ""}`);
+      const labels = (dbData && dbData.city_labels) || {};
+      const dest = encodeURIComponent(ev.address || `${ev.venue} ${labels[state.city] || ""}`);
       const orig = origin ? `&origin=${encodeURIComponent(origin)}` : "";
       return `https://www.google.com/maps/dir/?api=1${orig}&destination=${dest}`;
     }
@@ -220,29 +308,147 @@
       a.click();
       toast("Downloaded .ics");
     }
-    function closeSheet() { $("backdrop").classList.remove("open"); }
+    function closeSheet() {
+      $("backdrop").classList.remove("open");
+      $("sheetContent").className = "sheet";
+    }
+
+    function parseLocalICS(text) {
+      const slots = [];
+      const unfolded = text.replace(/\r?\n[ \t]/g, "");
+      for (const block of unfolded.split("BEGIN:VEVENT").slice(1)) {
+        const body = block.split("END:VEVENT")[0] || "";
+        const mStart = body.match(/DTSTART[^:]*:(\d{4})(\d{2})(\d{2})(?:T(\d{2})(\d{2}))?/);
+        if (!mStart) continue;
+        const isoDate = `${mStart[1]}-${mStart[2]}-${mStart[3]}`;
+        const hh = mStart[4] ? Number(mStart[4]) : null;
+        slots.push({ isoDate, hour: hh });
+      }
+      return slots;
+    }
+
+    function conflictsWithCalendar(ev) {
+      if (!state.busySlots.length) return false;
+      const d = parseDate(ev.start_datetime);
+      const evHour = ev.time_precision === "exact" ? Number(ev.start_datetime.slice(11, 13)) : null;
+      return state.busySlots.some(s => s.isoDate === d.isoDate && (s.hour === null || evHour === null || Math.abs(s.hour - evHour) <= 1));
+    }
+
+    function openAutopilot() {
+      const box = $("sheetContent");
+      box.className = "sheet";
+      box.replaceChildren();
+      box.append(el("div", "handle"));
+      const h2 = el("h2", "", "Calendar Autopilot (Local-Only)");
+      h2.style.cssText = "font-size:20px;margin-bottom:6px;";
+      const p = el("p", "", "Pick any .ics calendar file (Google, Apple, or Outlook). Parsed 100% in this browser — never uploaded to any server. Conflicting events are hidden automatically.");
+      p.style.cssText = "font-size:14px;color:var(--muted);line-height:1.45;margin-bottom:14px;";
+
+      const fileInput = el("input");
+      fileInput.type = "file";
+      fileInput.accept = ".ics,text/calendar";
+      fileInput.style.cssText = "width:100%;margin-bottom:12px;min-height:44px;";
+      fileInput.addEventListener("change", e => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          state.busySlots = parseLocalICS(String(reader.result || ""));
+          toast(`Loaded ${state.busySlots.length} busy blocks locally`);
+          closeSheet();
+          render();
+        };
+        reader.readAsText(file);
+      });
+
+      const closeBtn = el("button", "qa-btn dark", "Done");
+      closeBtn.style.width = "100%";
+      closeBtn.addEventListener("click", closeSheet);
+      box.append(h2, p, fileInput, closeBtn);
+      $("backdrop").classList.add("open");
+    }
+
+    function openTune() {
+      const box = $("sheetContent");
+      box.className = "sheet dark";
+      box.replaceChildren();
+      box.append(el("div", "handle"));
+      const h2 = el("h2", "", "Tune tonight in 15 seconds");
+      h2.style.cssText = "font-size:22px;margin-bottom:6px;";
+      const p = el("p", "", "Speak or type what you want (e.g. music, park, free, film, talk) — or tap a quick duel below. Browser speech uses your browser's speech engine.");
+      p.style.cssText = "font-size:14px;color:rgba(255,255,255,0.75);line-height:1.4;margin-bottom:14px;";
+
+      const input = el("input");
+      input.placeholder = "Type or speak: jazz, free, outdoors, art...";
+      input.value = state.keywords.join(" ");
+      input.style.cssText = "width:100%;border-radius:14px;border:1px solid rgba(255,255,255,0.2);background:rgba(255,255,255,0.08);color:#fff;padding:12px;font-size:14px;margin-bottom:10px;min-height:44px;";
+
+      const rowBtns = el("div", "qa-grid");
+      rowBtns.style.marginBottom = "16px";
+      const voiceBtn = el("button", "btn-pill-light", "Speak (15s)");
+      voiceBtn.addEventListener("click", () => {
+        const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+        if (!SR) { toast("Voice not supported in this browser — type or tap a duel"); return; }
+        const rec = new SR();
+        rec.lang = "en-US";
+        voiceBtn.textContent = "Listening...";
+        rec.onresult = ev => {
+          const text = ev.results[0][0].transcript || "";
+          input.value = text;
+          applyKeywords(text);
+        };
+        rec.onend = () => { voiceBtn.textContent = "Speak (15s)"; };
+        rec.start();
+      });
+      const applyBtn = el("button", "btn-pill-dim", "Apply Filter");
+      applyBtn.addEventListener("click", () => { applyKeywords(input.value); closeSheet(); });
+      rowBtns.append(voiceBtn, applyBtn);
+
+      const dLabel = el("div", "", "OR TAP A QUICK DUEL");
+      dLabel.style.cssText = "font-size:12px;font-weight:700;color:rgba(255,255,255,0.6);margin-bottom:8px;";
+
+      const duels = [
+        { label: "Free & easy local gems", fn: () => { state.freeOnly = true; state.keywords = []; } },
+        { label: "Live music, jazz & concerts", fn: () => { state.freeOnly = false; state.keywords = ["music", "jazz", "concert", "band", "ark"]; } },
+        { label: "Outdoors, parks & active", fn: () => { state.freeOnly = false; state.keywords = ["park", "outdoor", "walk", "run", "nature", "trail"]; } },
+        { label: "Talks, lectures, film & arts", fn: () => { state.freeOnly = false; state.keywords = ["talk", "lecture", "film", "art", "museum", "book"]; } }
+      ];
+      box.append(h2, p, input, rowBtns, dLabel);
+      duels.forEach(d => {
+        const b = el("button", "duel-btn", d.label);
+        b.addEventListener("click", () => { d.fn(); closeSheet(); render(); toast("Feed tuned: " + d.label); });
+        box.append(b);
+      });
+      $("backdrop").classList.add("open");
+    }
+
+    function applyKeywords(text) {
+      const words = String(text || "").toLowerCase().split(/[^a-z0-9]+/).filter(w => w.length >= 3);
+      state.freeOnly = words.includes("free");
+      state.keywords = words.filter(w => w !== "free");
+      render();
+      toast("Tuned feed to your preferences");
+    }
 
     function openAnchors(returnEv) {
       const box = $("sheetContent");
+      box.className = "sheet";
       box.replaceChildren();
       box.append(el("div", "handle"), el("h2", "", "Home & Work Neighborhoods"));
-      const p = el("p", "", "Session-only by default (cleared when tab closes). Sent to Google Maps only when you tap Directions.");
-      p.style.cssText = "font-size:13px;color:var(--muted);margin:6px 0 14px;";
+      const p = el("p", "", "Session-only (cleared when tab closes). Sent to Google Maps only when you tap Directions.");
+      p.style.cssText = "font-size:14px;color:var(--muted);margin:6px 0 14px;";
       box.append(p);
-
       const f1 = el("div", "field"); f1.append(el("label", "", "Home neighborhood"));
-      const i1 = el("input"); i1.placeholder = "e.g., Kerrytown, Ann Arbor"; i1.value = state.home; f1.append(i1);
+      const i1 = el("input"); i1.placeholder = "e.g., Lincoln Park, Chicago"; i1.value = state.home; f1.append(i1);
       const f2 = el("div", "field"); f2.append(el("label", "", "Work neighborhood"));
-      const i2 = el("input"); i2.placeholder = "e.g., Downtown Detroit"; i2.value = state.work; f2.append(i2);
-
+      const i2 = el("input"); i2.placeholder = "e.g., The Loop, Chicago"; i2.value = state.work; f2.append(i2);
       const saveBtn = el("button", "qa-btn dark", "Save for this session");
       saveBtn.style.width = "100%";
       saveBtn.addEventListener("click", () => {
-        state.home = i1.value.trim();
-        state.work = i2.value.trim();
+        state.home = i1.value.trim(); state.work = i2.value.trim();
         sessionStorage.setItem("irlscout_home", state.home);
         sessionStorage.setItem("irlscout_work", state.work);
-        toast("Neighborhoods saved for this session");
+        toast("Saved for this session");
         if (returnEv) openDetail(returnEv); else closeSheet();
       });
       box.append(f1, f2, saveBtn);
@@ -252,15 +458,15 @@
     function openDetail(ev) {
       const d = parseDate(ev.start_datetime);
       const box = $("sheetContent");
+      box.className = "sheet";
       box.replaceChildren();
       box.append(el("div", "handle"));
-
       const kicker = el("div", "", `${d.dow}, ${d.mon} ${d.day}${d.timeStr ? " · " + d.timeStr : ""}${ev.cost ? " · " + ev.cost : ""}`);
       kicker.style.cssText = "font-size:12px;font-weight:700;color:var(--coral);margin-bottom:4px;";
       const h2 = el("h2", "", ev.title);
       h2.style.cssText = "font-size:20px;line-height:1.25;margin-bottom:6px;";
       const sub = el("p", "", ev.address || ev.venue);
-      sub.style.cssText = "font-size:13px;color:var(--muted);margin-bottom:14px;";
+      sub.style.cssText = "font-size:14px;color:var(--muted);margin-bottom:14px;";
       box.append(kicker, h2, sub);
 
       const grid = el("div", "qa-grid");
@@ -282,15 +488,15 @@
       aWork.href = mapsUrl(state.work, ev); aWork.target = "_blank"; aWork.rel = "noopener";
       grid.append(aSite, bCal, bShare, bAnc, aHome, aWork);
       box.append(grid);
-
-      const note = el("p", "", `Observed ${ev.last_observed_at || "unknown"} · Directions open Google Maps.`);
-      note.style.cssText = "font-size:11.5px;color:var(--muted);margin-top:12px;";
+      const note = el("p", "", `Observed ${ev.last_observed_at || "today"} · Directions open Google Maps.`);
+      note.style.cssText = "font-size:12px;color:var(--muted);margin-top:12px;";
       box.append(note);
       $("backdrop").classList.add("open");
     }
 
     function openSaved() {
       const box = $("sheetContent");
+      box.className = "sheet";
       box.replaceChildren();
       box.append(el("div", "handle"));
       const all = dbData ? Object.values(dbData.cities).flat() : [];
@@ -300,12 +506,12 @@
       box.append(h2);
       if (!picks.length) {
         const empty = el("p", "", "Tap the heart on any listing to save it locally.");
-        empty.style.cssText = "font-size:13px;color:var(--muted);";
+        empty.style.cssText = "font-size:14px;color:var(--muted);";
         box.append(empty);
       } else {
         picks.forEach(p => {
           const row = el("div", "", p.title);
-          row.style.cssText = "padding:12px 0;border-bottom:1px solid var(--line);font-size:15px;font-weight:600;cursor:pointer;";
+          row.style.cssText = "padding:12px 0;border-bottom:1px solid var(--line);font-size:16px;font-weight:600;cursor:pointer;";
           row.addEventListener("click", () => openDetail(p));
           box.append(row);
         });
@@ -313,9 +519,20 @@
       $("backdrop").classList.add("open");
     }
 
+    function filterByWindow(list) {
+      if (state.window === "all") return list;
+      const todayIso = (dbData.latest_source_observation || new Date().toISOString().slice(0, 10));
+      return list.filter(ev => {
+        const d = parseDate(ev.start_datetime);
+        if (state.window === "tonight") return d.isoDate === todayIso;
+        if (state.window === "weekend") return d.dt.getDay() === 5 || d.dt.getDay() === 6 || d.dt.getDay() === 0;
+        return d.isoDate > todayIso;
+      });
+    }
+
     function render() {
       if (!dbData) return;
-      const labels = Object.assign({}, CITY_NAMES, dbData.city_labels || {});
+      const labels = dbData.city_labels || {};
       const available = Object.keys(dbData.cities || {}).filter(k => (dbData.cities[k] || []).length > 0);
       const sel = $("citySelect");
       if (available.length && sel.options.length !== available.length) {
@@ -327,21 +544,43 @@
           sel.appendChild(opt);
         });
       }
-      if (!dbData.cities[state.city] || !dbData.cities[state.city].length) {
-        state.city = available[0] || "chicago";
-      }
+      if (!dbData.cities[state.city] || !dbData.cities[state.city].length) state.city = available[0] || "chicago";
       sel.value = state.city;
-      const list = dbData.cities[state.city] || [];
+
+      document.querySelectorAll(".time-tab").forEach(b => b.classList.toggle("active", b.dataset.window === state.window));
+
+      let list = filterByWindow(dbData.cities[state.city] || []);
+      let hiddenConflicts = 0;
+      if (state.busySlots.length) {
+        const before = list.length;
+        list = list.filter(ev => !conflictsWithCalendar(ev));
+        hiddenConflicts = before - list.length;
+      }
+      if (state.freeOnly) list = list.filter(ev => (ev.cost || "").toLowerCase().includes("free"));
+      if (state.keywords.length) {
+        list = list.filter(ev => {
+          const blob = `${ev.title} ${ev.venue} ${ev.category || ""} ${ev.source_name}`.toLowerCase();
+          return state.keywords.some(k => blob.includes(k));
+        });
+      }
+
+      const activeParts = [];
+      if (state.busySlots.length) activeParts.push(`Calendar on (${hiddenConflicts} conflicts hidden)`);
+      if (state.freeOnly) activeParts.push("Free only");
+      if (state.keywords.length) activeParts.push(`Tuned: ${state.keywords.slice(0, 3).join(", ")}`);
+      $("activeTuning").classList.toggle("show", activeParts.length > 0);
+      $("tuningSummary").textContent = activeParts.join(" · ");
+
       $("tabSaved").textContent = `Saved (${state.saved.length})`;
       $("feedTitle").textContent = labels[state.city] || state.city;
-      $("feedCount").textContent = list.length ? `${list.length} upcoming` : "Quiet week";
-      $("freshnessNote").textContent = `Fresh public calendar feed · checked ${dbData.latest_source_observation || "today"}`;
+      $("feedCount").textContent = list.length ? `${list.length} picks` : "Quiet window";
+      $("freshnessNote").textContent = `Fresh public feeds · checked ${dbData.latest_source_observation || "today"}`;
 
       const feed = $("feed");
       feed.replaceChildren();
       if (!list.length) {
-        const empty = el("p", "", "No verified listings loaded for this city yet.");
-        empty.style.cssText = "font-size:14px;color:var(--muted);padding:24px 0;";
+        const empty = el("p", "", "Quiet window — tap All or Reset to see more verified events in this city.");
+        empty.style.cssText = "font-size:14px;color:var(--muted);padding:24px 0;line-height:1.5;";
         feed.append(empty);
         return;
       }
@@ -359,8 +598,14 @@
         body.append(el("div", "ev-title", ev.title), el("div", "ev-venue", ev.venue || ev.source_name));
         const facts = el("div", "ev-facts");
         if (d.timeStr) facts.append(el("span", "ev-strong", d.timeStr));
-        if (d.timeStr && ev.cost) facts.append(el("span", "", "·"));
-        if (ev.cost) facts.append(el("span", "ev-strong", ev.cost));
+        if (ev.cost) {
+          if (d.timeStr) facts.append(el("span", "", "·"));
+          facts.append(el("span", "ev-strong", ev.cost));
+        }
+        if (state.busySlots.length) {
+          if (d.timeStr || ev.cost) facts.append(el("span", "", "·"));
+          facts.append(el("span", "ev-fit", "Fits your calendar"));
+        }
         body.append(facts);
 
         const heart = el("button", saved ? "heart-btn saved" : "heart-btn", saved ? "♥" : "♡");
@@ -377,6 +622,14 @@
       localStorage.setItem("irlscout_city", state.city);
       render();
     });
+    document.querySelectorAll(".time-tab").forEach(btn => {
+      btn.addEventListener("click", () => { state.window = btn.dataset.window; render(); });
+    });
+    $("dismissCallout").addEventListener("click", () => $("callout").classList.add("hidden"));
+    $("btnAutopilot").addEventListener("click", openAutopilot);
+    $("btnTune").addEventListener("click", openTune);
+    $("fabTune").addEventListener("click", openTune);
+    $("clearTuning").addEventListener("click", () => { state.keywords = []; state.freeOnly = false; state.busySlots = []; render(); });
     $("tabExplore").addEventListener("click", closeSheet);
     $("tabSaved").addEventListener("click", openSaved);
     $("backdrop").addEventListener("click", e => { if (e.target === $("backdrop")) closeSheet(); });
