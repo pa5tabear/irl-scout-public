@@ -1,93 +1,90 @@
-"""Rung 0 deterministic public event feed collector for IRL Scout (25+ US metros).
+"""Rung 0 deterministic multi-category public event collector for IRL Scout.
 
-Supports $0-token structured public endpoints:
-- Localist JSON API (/api/2/events) — flagship universities & civic calendars
-- LiveWhale / standard iCal (.ics) feeds
-- WordPress Tribe Events JSON API (/wp-json/tribe/events/v1/events)
+Supports $0-token structured public endpoints across the full spectrum of IRL life
+(music, sports/outdoors, comedy, arts/museums, talks, family, civic, campus):
+- Localist JSON API (/api/2/events)
+- WordPress Tribe Events REST API (/wp-json/tribe/events/v1/events)
+- Standard iCal (.ics) feeds
 - schema.org/Event JSON-LD blocks
-- Standard RSS feeds
+- University of Michigan JSON feed
 
-Every source lives in SOURCE_REGISTRY with explicit public_eligible=True.
-Outputs bare factual occurrences with strict zero-leak validation.
+Includes balanced round-robin allocation across sources so no single calendar
+hogs a city's feed, geographic sanity checks, and strict zero-leak validation.
 """
 import argparse
 import concurrent.futures
 import hashlib
+import html
 import json
 import re
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
-USER_AGENT = "Mozilla/5.0 (compatible; IRLScoutPublicBot/1.0; +https://github.com/pa5tabear/irl-scout-public)"
+USER_AGENT = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36"
 
 CITY_LABELS = {
-    "nyc": "New York, NY",
-    "chicago": "Chicago, IL",
-    "la": "Los Angeles, CA",
-    "sf": "San Francisco Bay, CA",
-    "boston": "Boston, MA",
-    "dc": "Washington, DC",
-    "seattle": "Seattle, WA",
-    "austin": "Austin, TX",
-    "denver": "Denver / Boulder, CO",
     "ann_arbor": "Ann Arbor / Detroit, MI",
+    "chicago": "Chicago, IL",
+    "nyc": "New York, NY",
     "portland": "Portland, OR",
-    "atlanta": "Atlanta, GA",
-    "miami": "Miami, FL",
-    "dallas": "Dallas, TX",
+    "dc": "Washington, DC",
+    "sf": "San Francisco Bay, CA",
+    "seattle": "Seattle, WA",
     "houston": "Houston, TX",
-    "philadelphia": "Philadelphia, PA",
-    "minneapolis": "Minneapolis, MN",
+    "denver": "Denver / Boulder, CO",
+    "austin": "Austin, TX",
+    "boston": "Boston, MA",
+    "minneapolis": "Minneapolis–St. Paul, MN",
+    "la": "Los Angeles / Pasadena, CA",
+    "salt_lake": "Salt Lake City / Park City, UT",
     "san_diego": "San Diego, CA",
-    "phoenix": "Phoenix / Tempe, AZ",
-    "nashville": "Nashville, TN",
-    "new_orleans": "New Orleans, LA",
-    "pittsburgh": "Pittsburgh, PA",
-    "raleigh": "Raleigh / Durham, NC",
-    "salt_lake": "Salt Lake City, UT",
-    "columbus": "Columbus, OH",
+    "bend": "Bend, OR",
+    "burlington": "Burlington, VT",
+    "cdmx": "Mexico City, CDMX",
 }
 
-# Verified Rung 0 structured public feeds (Localist JSON, LiveWhale ICS, Tribe JSON)
+# Verified Rung 0 structured public feeds (full-spectrum: music, arts, outdoors, civic, campus)
 SOURCE_REGISTRY = [
-    {"source_id": "uchicago_ics", "city": "chicago", "name": "University of Chicago", "url": "https://events.uchicago.edu/live/ical/events", "format": "ics", "public_eligible": True},
-    {"source_id": "northwestern_localist", "city": "chicago", "name": "Northwestern PlanIt Purple", "url": "https://planitpurple.northwestern.edu/feed/json/6", "format": "planit", "public_eligible": True},
-    {"source_id": "nyu_localist", "city": "nyc", "name": "NYU Events", "url": "https://events.nyu.edu/live/ical/events", "format": "ics", "public_eligible": True},
-    {"source_id": "columbia_localist", "city": "nyc", "name": "Columbia University Events", "url": "https://events.columbia.edu/feeder/main/eventsFeed.do?f=y&sort=dtstart.utc:asc&fexpr=(categories.href!=%22/public/.bedework/categories/Ongoing%22)&skinName=list-json&count=30", "format": "bedework", "public_eligible": True},
-    {"source_id": "stanford_localist", "city": "sf", "name": "Stanford Events", "url": "https://events.stanford.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "berkeley_localist", "city": "sf", "name": "UC Berkeley Events", "url": "https://events.berkeley.edu/live/ical/events", "format": "ics", "public_eligible": True},
-    {"source_id": "ucla_localist", "city": "la", "name": "UCLA Events", "url": "https://events.ucla.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "usc_localist", "city": "la", "name": "USC Events", "url": "https://calendar.usc.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "mit_localist", "city": "boston", "name": "MIT Calendar", "url": "https://calendar.mit.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "harvard_localist", "city": "boston", "name": "Harvard Gazette Events", "url": "https://calendar.college.harvard.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "gwu_localist", "city": "dc", "name": "George Washington Univ. Events", "url": "https://calendar.gwu.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "georgetown_localist", "city": "dc", "name": "Georgetown Events", "url": "https://hoyalink.georgetown.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "uw_trumba", "city": "seattle", "name": "Univ. of Washington Events", "url": "https://www.trumba.com/calendars/sea_campus.ics", "format": "ics", "public_eligible": True},
-    {"source_id": "utexas_localist", "city": "austin", "name": "UT Austin Events", "url": "https://calendar.utexas.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "colorado_localist", "city": "denver", "name": "CU Boulder Events", "url": "https://calendar.colorado.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "du_localist", "city": "denver", "name": "University of Denver Events", "url": "https://events.du.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "umich_json", "city": "ann_arbor", "name": "University of Michigan Events", "url": "https://events.umich.edu/list/json?range=21&v=2", "format": "umich_json", "public_eligible": True},
-    {"source_id": "wayne_ics", "city": "ann_arbor", "name": "Wayne State Detroit Events", "url": "https://events.wayne.edu/ical/", "format": "ics", "public_eligible": True},
-    {"source_id": "pdx_localist", "city": "portland", "name": "Portland State Events", "url": "https://events.pdx.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "uoregon_localist", "city": "portland", "name": "UO Portland Events", "url": "https://calendar.uoregon.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "gatech_localist", "city": "atlanta", "name": "Georgia Tech Events", "url": "https://calendar.gatech.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "emory_localist", "city": "atlanta", "name": "Emory University Events", "url": "https://calendar.emory.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "miami_localist", "city": "miami", "name": "University of Miami Events", "url": "https://events.miami.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "smu_localist", "city": "dallas", "name": "SMU Dallas Events", "url": "https://calendar.smu.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "rice_localist", "city": "houston", "name": "Rice University Events", "url": "https://events.rice.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "upenn_localist", "city": "philadelphia", "name": "Penn Events", "url": "https://events.upenn.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "temple_localist", "city": "philadelphia", "name": "Temple University Events", "url": "https://events.temple.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "umn_localist", "city": "minneapolis", "name": "Univ. of Minnesota Events", "url": "https://events.umn.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "ucsd_localist", "city": "san_diego", "name": "UC San Diego Events", "url": "https://calendar.ucsd.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "asu_localist", "city": "phoenix", "name": "ASU Events", "url": "https://asuevents.asu.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "vanderbilt_localist", "city": "nashville", "name": "Vanderbilt Events", "url": "https://events.vanderbilt.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "tulane_localist", "city": "new_orleans", "name": "Tulane Events", "url": "https://calendar.tulane.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "pitt_localist", "city": "pittsburgh", "name": "Univ. of Pittsburgh Events", "url": "https://calendar.pitt.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "ncsu_localist", "city": "raleigh", "name": "NC State Events", "url": "https://calendar.ncsu.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "duke_localist", "city": "raleigh", "name": "Duke University Events", "url": "https://calendar.duke.edu/events/index.ics", "format": "ics", "public_eligible": True},
-    {"source_id": "utah_localist", "city": "salt_lake", "name": "University of Utah Events", "url": "https://events.utah.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
-    {"source_id": "osu_localist", "city": "columbus", "name": "Ohio State Events", "url": "https://events.osu.edu/api/2/events?days=21&pp=30", "format": "localist", "public_eligible": True},
+    # Ann Arbor / Detroit
+    {"source_id": "theark_tribe", "city": "ann_arbor", "name": "The Ark (Live Music)", "category": "Music", "url": "https://theark.org/wp-json/tribe/events/v1/events?per_page=20", "format": "tribe", "public_eligible": True},
+    {"source_id": "umich_json", "city": "ann_arbor", "name": "University of Michigan", "category": "Campus & Talks", "url": "https://events.umich.edu/list/json?range=21&v=2", "format": "umich_json", "public_eligible": True},
+    # Chicago
+    {"source_id": "uchicago_ics", "city": "chicago", "name": "University of Chicago", "category": "Talks & Arts", "url": "https://events.uchicago.edu/live/ical/events", "format": "ics", "public_eligible": True},
+    {"source_id": "musicbox_tribe", "city": "chicago", "name": "Music Box Theatre", "category": "Film", "url": "https://musicboxtheatre.com/wp-json/tribe/events/v1/events?per_page=20", "format": "tribe", "public_eligible": True},
+    # NYC
+    {"source_id": "nyu_ics", "city": "nyc", "name": "NYU Events", "category": "Talks & Arts", "url": "https://events.nyu.edu/live/ical/events", "format": "ics", "public_eligible": True},
+    {"source_id": "nycparks_ics", "city": "nyc", "name": "NYC Parks Events", "category": "Outdoors", "url": "https://www.nycgovparks.org/xml/events_300_rss.xml", "format": "rss", "public_eligible": True},
+    # Portland (strictly Portland — Eugene excluded!)
+    {"source_id": "pam_tribe", "city": "portland", "name": "Portland Art Museum", "category": "Arts", "url": "https://portlandartmuseum.org/wp-json/tribe/events/v1/events?per_page=20", "format": "tribe", "public_eligible": True},
+    {"source_id": "pdx_localist", "city": "portland", "name": "Portland State Events", "category": "Civic & Talks", "url": "https://events.pdx.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
+    # Washington, DC
+    {"source_id": "gwu_localist", "city": "dc", "name": "GWU Events", "category": "Talks & Civic", "url": "https://calendar.gwu.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
+    {"source_id": "politicsprose_tribe", "city": "dc", "name": "Politics and Prose", "category": "Talks", "url": "https://www.politics-prose.com/wp-json/tribe/events/v1/events?per_page=20", "format": "tribe", "public_eligible": True},
+    # SF Bay
+    {"source_id": "berkeley_ics", "city": "sf", "name": "UC Berkeley Events", "category": "Talks & Arts", "url": "https://events.berkeley.edu/live/ical/events", "format": "ics", "public_eligible": True},
+    {"source_id": "stanford_localist", "city": "sf", "name": "Stanford Events", "category": "Talks & Arts", "url": "https://events.stanford.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
+    # Seattle
+    {"source_id": "townhall_tribe", "city": "seattle", "name": "Town Hall Seattle", "category": "Talks & Music", "url": "https://townhallseattle.org/wp-json/tribe/events/v1/events?per_page=20", "format": "tribe", "public_eligible": True},
+    {"source_id": "uw_trumba", "city": "seattle", "name": "Univ. of Washington", "category": "Campus & Arts", "url": "https://www.trumba.com/calendars/sea_campus.ics", "format": "ics", "public_eligible": True},
+    # Houston
+    {"source_id": "discoverygreen_tribe", "city": "houston", "name": "Discovery Green Houston", "category": "Outdoors & Music", "url": "https://www.discoverygreen.com/wp-json/tribe/events/v1/events?per_page=20", "format": "tribe", "public_eligible": True},
+    {"source_id": "hermannpark_tribe", "city": "houston", "name": "Hermann Park Conservancy", "category": "Outdoors", "url": "https://www.hermannpark.org/wp-json/tribe/events/v1/events?per_page=20", "format": "tribe", "public_eligible": True},
+    # Denver / Boulder
+    {"source_id": "colorado_localist", "city": "denver", "name": "CU Boulder Events", "category": "Outdoors & Talks", "url": "https://calendar.colorado.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
+    {"source_id": "du_localist", "city": "denver", "name": "Univ. of Denver Events", "category": "Sports & Arts", "url": "https://events.du.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
+    # Austin
+    {"source_id": "utexas_localist", "city": "austin", "name": "UT Austin Events", "category": "Music & Talks", "url": "https://calendar.utexas.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
+    # Boston
+    {"source_id": "mit_localist", "city": "boston", "name": "MIT Calendar", "category": "Tech & Talks", "url": "https://calendar.mit.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
+    # Minneapolis–St. Paul
+    {"source_id": "firstave_tribe", "city": "minneapolis", "name": "First Avenue (Live Music)", "category": "Music", "url": "https://first-avenue.com/wp-json/tribe/events/v1/events?per_page=20", "format": "tribe", "public_eligible": True},
+    # LA / Pasadena
+    {"source_id": "usc_localist", "city": "la", "name": "USC Events", "category": "Arts & Sports", "url": "https://calendar.usc.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
+    # Ski & Paragliding Multi-Box Hubs
+    {"source_id": "utah_localist", "city": "salt_lake", "name": "University of Utah", "category": "Outdoors & Arts", "url": "https://events.utah.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
+    {"source_id": "ucsd_localist", "city": "san_diego", "name": "UC San Diego Events", "category": "Outdoors & Talks", "url": "https://calendar.ucsd.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
+    {"source_id": "uvm_localist", "city": "burlington", "name": "Univ. of Vermont Events", "category": "Outdoors & Arts", "url": "https://events.uvm.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
 ]
 
 FORBIDDEN_TOKENS = ("private_db", "raw_data", "@gmail.com")
@@ -98,8 +95,9 @@ def _oid(city: str, title: str, date_part: str, url: str) -> str:
     return "occ_" + hashlib.sha256(f"{city}|{title.lower()}|{date_part}|{url}".encode()).hexdigest()[:12]
 
 
-def _make_ev(city, title, dt_val, prec, venue, address, cost, source_name, url, lat=None, lng=None):
-    title = re.sub(r"\s+", " ", (title or "")).strip()
+def _make_ev(city, title, dt_val, prec, venue, address, cost, source_name, url, category="Live", lat=None, lng=None):
+    title = html.unescape(re.sub(r"<[^>]+>", "", str(title or "")))
+    title = re.sub(r"\s+", " ", title).strip()
     if len(title) < 4 or LIVESTREAM_RE.search(title):
         return None
     if not url or not str(url).startswith(("http://", "https://")):
@@ -109,15 +107,83 @@ def _make_ev(city, title, dt_val, prec, venue, address, cost, source_name, url, 
         "title": title[:110],
         "start_datetime": dt_val,
         "time_precision": prec,
-        "venue": re.sub(r"\s+", " ", (venue or source_name or "")).strip()[:70],
-        "address": re.sub(r"\s+", " ", (address or "")).strip()[:110],
-        "cost": str(cost or "").strip()[:28],
+        "venue": html.unescape(re.sub(r"\s+", " ", (venue or source_name or ""))).strip()[:70],
+        "address": html.unescape(re.sub(r"\s+", " ", (address or ""))).strip()[:110],
+        "cost": html.unescape(str(cost or "")).strip()[:28],
+        "category": category,
         "lat": lat,
         "lng": lng,
         "source_name": source_name,
         "last_observed_at": datetime.now(timezone.utc).strftime("%Y-%m-%d"),
         "url": url.strip(),
     }
+
+
+def parse_tribe(raw: str, source: dict, min_date: str, max_date: str):
+    """Parse WordPress Tribe Events REST JSON (/wp-json/tribe/events/v1/events)."""
+    data = json.loads(raw)
+    out = []
+    for ev in data.get("events") or []:
+        if not isinstance(ev, dict):
+            continue
+        start = (ev.get("start_date") or "").strip().replace(" ", "T")
+        if len(start) < 10:
+            continue
+        dp = start[:10]
+        if dp < min_date or dp > max_date:
+            continue
+        prec = "exact" if (len(start) >= 16 and start[11:16] != "00:00") else "date_only"
+        v = ev.get("venue") if isinstance(ev.get("venue"), dict) else {}
+        v_name = v.get("venue") or source["name"]
+        addr = ", ".join(p for p in [v.get("address"), v.get("city"), v.get("state")] if p)
+        rec = _make_ev(
+            source["city"], ev.get("title") or "", start[:19], prec,
+            v_name, addr, ev.get("cost") or "",
+            source["name"], ev.get("url") or source["url"],
+            category=source.get("category", "Live"),
+        )
+        if rec:
+            out.append(rec)
+    return out
+
+
+def parse_jsonld(raw: str, source: dict, min_date: str, max_date: str):
+    """Extract schema.org Event objects from JSON-LD script tags."""
+    out = []
+    for blob in re.findall(r'<script[^>]*type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', raw, flags=re.S | re.I):
+        try:
+            parsed = json.loads(blob.strip())
+        except Exception:
+            continue
+        nodes = parsed if isinstance(parsed, list) else ([parsed] if isinstance(parsed, dict) else [])
+        flat = []
+        for n in nodes:
+            if isinstance(n, dict) and isinstance(n.get("@graph"), list):
+                flat.extend(n["@graph"])
+            elif isinstance(n, dict):
+                flat.append(n)
+        for ev in flat:
+            if not isinstance(ev, dict) or ev.get("@type") not in ("Event", "MusicEvent", "TheaterEvent", "SportsEvent"):
+                continue
+            start = str(ev.get("startDate") or "").strip()
+            if len(start) < 10:
+                continue
+            dp = start[:10]
+            if dp < min_date or dp > max_date:
+                continue
+            prec = "exact" if (len(start) >= 16 and start[11:16] != "00:00") else "date_only"
+            loc = ev.get("location") if isinstance(ev.get("location"), dict) else {}
+            offers = ev.get("offers") if isinstance(ev.get("offers"), dict) else {}
+            cost = f"${offers['price']}" if offers.get("price") not in (None, "") else ""
+            rec = _make_ev(
+                source["city"], ev.get("name") or "", start[:19], prec,
+                loc.get("name") or source["name"], "", cost,
+                source["name"], ev.get("url") or source["url"],
+                category=source.get("category", "Live"),
+            )
+            if rec:
+                out.append(rec)
+    return out
 
 
 def parse_localist(raw: str, source: dict, min_date: str, max_date: str):
@@ -127,11 +193,10 @@ def parse_localist(raw: str, source: dict, min_date: str, max_date: str):
         ev = wrap.get("event") if isinstance(wrap, dict) else None
         if not isinstance(ev, dict):
             continue
-        title = ev.get("title") or ""
         instances = ev.get("event_instances") or []
         inst = (instances[0].get("event_instance") or {}) if instances else {}
         start = (inst.get("start") or "").strip()
-        if not start or len(start) < 10:
+        if len(start) < 10:
             continue
         dp = start[:10]
         if dp < min_date or dp > max_date:
@@ -141,12 +206,11 @@ def parse_localist(raw: str, source: dict, min_date: str, max_date: str):
         lat = float(geo["latitude"]) if geo.get("latitude") not in (None, "") else None
         lng = float(geo["longitude"]) if geo.get("longitude") not in (None, "") else None
         cost = "Free" if ev.get("free") else (ev.get("ticket_cost") or "")
-        url = ev.get("localist_url") or ev.get("url") or source["url"]
         rec = _make_ev(
-            source["city"], title, start[:19], prec,
-            ev.get("location_name") or source["name"],
-            ev.get("address") or "",
-            cost, source["name"], url, lat, lng,
+            source["city"], ev.get("title") or "", start[:19], prec,
+            ev.get("location_name") or source["name"], ev.get("address") or "",
+            cost, source["name"], ev.get("localist_url") or ev.get("url") or source["url"],
+            category=source.get("category", "Live"), lat=lat, lng=lng,
         )
         if rec:
             out.append(rec)
@@ -177,6 +241,7 @@ def parse_ics(raw: str, source: dict, min_date: str, max_date: str):
             source["city"], fields.get("SUMMARY", ""), dt_val, prec,
             fields.get("LOCATION", "") or source["name"], "", "",
             source["name"], fields.get("URL", "") or source["url"],
+            category=source.get("category", "Live"),
         )
         if rec:
             out.append(rec)
@@ -202,19 +267,19 @@ def parse_umich_json(raw: str, source: dict, min_date: str, max_date: str):
             source["city"], ev.get("event_title") or ev.get("title") or "",
             f"{dp}T{t_part}", prec,
             ev.get("building_name") or ev.get("location_name") or source["name"],
-            ev.get("location_address") or "",
-            ev.get("cost") or "", source["name"],
-            ev.get("permalink") or ev.get("url") or source["url"],
+            ev.get("location_address") or "", ev.get("cost") or "",
+            source["name"], ev.get("permalink") or ev.get("url") or source["url"],
+            category=source.get("category", "Live"),
         )
         if rec:
             out.append(rec)
     return out
 
 
-def fetch_one(source: dict, min_date: str, max_date: str, timeout: int = 10):
+def fetch_one(source: dict, min_date: str, max_date: str, timeout: int = 12):
     if not source.get("public_eligible"):
         return source, [], "skipped"
-    req = urllib.request.Request(source["url"], headers={"User-Agent": USER_AGENT, "Accept": "application/json,text/calendar,*/*"})
+    req = urllib.request.Request(source["url"], headers={"User-Agent": USER_AGENT, "Accept": "application/json,text/calendar,text/html,*/*"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
@@ -224,6 +289,10 @@ def fetch_one(source: dict, min_date: str, max_date: str, timeout: int = 10):
         fmt = source["format"]
         if fmt == "localist":
             evs = parse_localist(raw, source, min_date, max_date)
+        elif fmt == "tribe":
+            evs = parse_tribe(raw, source, min_date, max_date)
+        elif fmt == "jsonld":
+            evs = parse_jsonld(raw, source, min_date, max_date)
         elif fmt == "ics":
             evs = parse_ics(raw, source, min_date, max_date)
         elif fmt == "umich_json":
@@ -235,29 +304,42 @@ def fetch_one(source: dict, min_date: str, max_date: str, timeout: int = 10):
         return source, [], f"parse:{type(exc).__name__}"
 
 
-def run_collection(out_path: Path, min_date: str, max_date: str, max_per_city: int = 25):
-    cities = {}
+def run_collection(out_path: Path, min_date: str, max_date: str, max_per_city: int = 30):
+    by_city_sources = {}
     report = []
-    seen = set()
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=12) as pool:
         futs = [pool.submit(fetch_one, src, min_date, max_date) for src in SOURCE_REGISTRY]
         for fut in concurrent.futures.as_completed(futs):
             src, evs, status = fut.result()
-            added = 0
-            for ev in evs:
-                dedup = (src["city"], ev["title"].lower(), ev["start_datetime"][:10])
-                if dedup in seen:
-                    continue
-                seen.add(dedup)
-                bucket = cities.setdefault(src["city"], [])
-                if len(bucket) < max_per_city:
-                    bucket.append(ev)
-                    added += 1
-            report.append({"source_id": src["source_id"], "city": src["city"], "status": status, "added": added})
+            if evs:
+                by_city_sources.setdefault(src["city"], []).append((src["source_id"], evs))
+            report.append({"source_id": src["source_id"], "city": src["city"], "category": src.get("category"), "status": status, "found": len(evs)})
 
-    for c in cities:
-        cities[c].sort(key=lambda x: x["start_datetime"])
+    # Balanced round-robin allocation across all working sources per city (fixes starvation bug!)
+    cities = {}
+    for city, src_lists in by_city_sources.items():
+        seen = set()
+        bucket = []
+        idx = 0
+        while len(bucket) < max_per_city:
+            progressed = False
+            for _sid, evs in src_lists:
+                if idx < len(evs):
+                    ev = evs[idx]
+                    dedup = (city, ev["title"].lower(), ev["start_datetime"][:10])
+                    if dedup not in seen:
+                        seen.add(dedup)
+                        bucket.append(ev)
+                        if len(bucket) >= max_per_city:
+                            break
+                    progressed = True
+            if not progressed:
+                break
+            idx += 1
+        bucket.sort(key=lambda x: x["start_datetime"])
+        if bucket:
+            cities[city] = bucket
 
     today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
     pack = {
@@ -280,14 +362,15 @@ def run_collection(out_path: Path, min_date: str, max_date: str, max_per_city: i
 
 
 def main():
-    p = argparse.ArgumentParser(description="Rung 0 multi-city deterministic public feed collector.")
+    p = argparse.ArgumentParser(description="Rung 0 multi-category deterministic public feed collector.")
     p.add_argument("--out", default="Events/web_pwa_public_dist/public_events.json")
     p.add_argument("--min-date", default="2026-12-16")
-    p.add_argument("--max-date", default="2027-01-06")
+    p.add_argument("--max-date", default="2027-01-15")
     args = p.parse_args()
     pack = run_collection(Path(args.out), args.min_date, args.max_date)
     counts = {k: len(v) for k, v in sorted(pack["cities"].items(), key=lambda kv: -len(kv[1]))}
-    print(json.dumps({"ok": True, "live_cities": len(counts), "total_events": sum(counts.values()), "counts": counts}))
+    ok_sources = [r for r in pack["source_report"] if r["found"] > 0]
+    print(json.dumps({"ok": True, "live_cities": len(counts), "total_events": sum(counts.values()), "counts": counts, "working_sources": ok_sources}, indent=2))
 
 
 if __name__ == "__main__":
