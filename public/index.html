@@ -315,10 +315,25 @@
 
     function render() {
       if (!dbData) return;
-      $("citySelect").value = state.city;
+      const labels = Object.assign({}, CITY_NAMES, dbData.city_labels || {});
+      const available = Object.keys(dbData.cities || {}).filter(k => (dbData.cities[k] || []).length > 0);
+      const sel = $("citySelect");
+      if (available.length && sel.options.length !== available.length) {
+        sel.replaceChildren();
+        available.forEach(k => {
+          const opt = document.createElement("option");
+          opt.value = k;
+          opt.textContent = labels[k] || k;
+          sel.appendChild(opt);
+        });
+      }
+      if (!dbData.cities[state.city] || !dbData.cities[state.city].length) {
+        state.city = available[0] || "chicago";
+      }
+      sel.value = state.city;
       const list = dbData.cities[state.city] || [];
       $("tabSaved").textContent = `Saved (${state.saved.length})`;
-      $("feedTitle").textContent = CITY_NAMES[state.city] || state.city;
+      $("feedTitle").textContent = labels[state.city] || state.city;
       $("feedCount").textContent = list.length ? `${list.length} upcoming` : "Quiet week";
       $("freshnessNote").textContent = `Fresh public calendar feed · checked ${dbData.latest_source_observation || "today"}`;
 
