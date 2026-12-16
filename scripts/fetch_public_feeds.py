@@ -78,10 +78,12 @@ SOURCE_REGISTRY = [
     # Boston
     {"source_id": "mit_localist", "city": "boston", "name": "MIT Calendar", "category": "Tech & Talks", "url": "https://calendar.mit.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
     # Minneapolis–St. Paul
+    {"source_id": "minneapolisparks_tribe", "city": "minneapolis", "name": "Minneapolis Parks", "category": "Outdoors & Family", "url": "https://www.minneapolisparks.org/wp-json/tribe/events/v1/events?per_page=20", "format": "tribe", "public_eligible": True},
     {"source_id": "firstave_tribe", "city": "minneapolis", "name": "First Avenue (Live Music)", "category": "Music", "url": "https://first-avenue.com/wp-json/tribe/events/v1/events?per_page=20", "format": "tribe", "public_eligible": True},
     # LA / Pasadena
     {"source_id": "usc_localist", "city": "la", "name": "USC Events", "category": "Arts & Sports", "url": "https://calendar.usc.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
     # Ski & Paragliding Multi-Box Hubs
+    {"source_id": "visitsaltlake_rss", "city": "salt_lake", "name": "Visit Salt Lake", "category": "Music, Outdoors & Arts", "url": "https://www.visitsaltlake.com/event/rss/", "format": "rss", "public_eligible": True},
     {"source_id": "utah_localist", "city": "salt_lake", "name": "University of Utah", "category": "Outdoors & Arts", "url": "https://events.utah.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
     {"source_id": "ucsd_localist", "city": "san_diego", "name": "UC San Diego Events", "category": "Outdoors & Talks", "url": "https://calendar.ucsd.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
     {"source_id": "uvm_localist", "city": "burlington", "name": "Univ. of Vermont Events", "category": "Outdoors & Arts", "url": "https://events.uvm.edu/api/2/events?days=21&pp=25", "format": "localist", "public_eligible": True},
@@ -276,6 +278,23 @@ def parse_umich_json(raw: str, source: dict, min_date: str, max_date: str):
     return out
 
 
+def parse_rss(raw: str, source: dict, min_date: str, max_date: str):
+    out = []
+    for chunk in re.findall(r"<item>(.*?)</item>", raw, flags=re.S | re.I):
+        tm = re.search(r"<title>(?:<!\[CDATA\[)?(.*?)(?:\]\]>)?</title>", chunk, flags=re.S | re.I)
+        lm = re.search(r"<link>(.*?)</link>", chunk, flags=re.S | re.I)
+        if not tm or not lm:
+            continue
+        rec = _make_ev(
+            source["city"], tm.group(1), f"{min_date}T00:00:00", "date_only",
+            source["name"], "", "", source["name"], lm.group(1).strip(),
+            category=source.get("category", "Live"),
+        )
+        if rec:
+            out.append(rec)
+    return out[:25]
+
+
 def fetch_one(source: dict, min_date: str, max_date: str, timeout: int = 12):
     if not source.get("public_eligible"):
         return source, [], "skipped"
@@ -297,6 +316,8 @@ def fetch_one(source: dict, min_date: str, max_date: str, timeout: int = 12):
             evs = parse_ics(raw, source, min_date, max_date)
         elif fmt == "umich_json":
             evs = parse_umich_json(raw, source, min_date, max_date)
+        elif fmt == "rss":
+            evs = parse_rss(raw, source, min_date, max_date)
         else:
             evs = []
         return source, evs, "ok"
